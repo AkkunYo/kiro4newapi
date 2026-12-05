@@ -1,5 +1,5 @@
 export const PLUGIN_KEY = "akkunyo-kiro";
-export const VERSION = "0.1.2";
+export const VERSION = "0.1.3";
 export const DEFAULT_BASE_URL = "https://management.us-east-1.kiro.dev";
 export const API_REGIONS = ["us-east-1", "eu-central-1"];
 export const SOCIAL_ARN =

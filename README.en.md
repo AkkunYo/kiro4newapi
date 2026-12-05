@@ -8,6 +8,8 @@ Ported from [kiro4cpa-plugin](https://github.com/AkkunYo/kiro4cpa-plugin). The p
 
 ## Install
 
+v0.1.3 fixes the channel editor crash caused by null model metadata. Refresh the console after updating the plugin. The default model choice is `auto`; use Fetch from Upstream for your account's available models.
+
 1. Download `plugin.js` from [Releases](https://github.com/AkkunYo/kiro4newapi/releases). ZIP packages include documentation; verify with `SHA256SUMS`.
 2. Upload and enable it on New API's plugin page (`/task-plugins`). Name: **Kiro**; key: `akkunyo-kiro`.
 3. Create a plugin channel (type 61) bound to it. The current source defaults to `https://management.us-east-1.kiro.dev`, or `https://management.eu-central-1.kiro.dev` for Europe. Inference automatically uses the matching `runtime` host. Do not enter a `runtime` URL or append `/v1`.

@@ -19,6 +19,9 @@ export const meta = {
   },
   icon: "text:K",
   baseUrl: DEFAULT_BASE_URL,
+  // Empty lists become null when the host clones metadata for the channel editor.
+  // Account-specific choices are fetched through ListAvailableModels.
+  models: ["auto"],
   allowedHosts: [
     "app.kiro.dev",
     "q.us-east-1.amazonaws.com",

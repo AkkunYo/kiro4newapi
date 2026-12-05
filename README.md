@@ -16,6 +16,8 @@
 
 请使用发布文件或根目录生成的 `plugin.js`；`src/` 中的模块不能单独上传。Kiro Credit 额度与 New API 对客户端的收费价格相互独立，本插件不设置模型价格。
 
+v0.1.3 修复渠道编辑页因空模型元数据而崩溃的问题。更新插件后刷新管理页。默认模型候选为 `auto`，账号实际可用模型通过“获取模型列表”查询。
+
 新域名支持 `us-east-1`、`eu-central-1`。已有渠道的 AWS Base URL 不会被自动改写；升级插件后，把渠道 Base URL 改成上面的 `management` 地址，再重新获取模型列表和查询额度。保留原有凭据及 `profileArn`。需要回退时改回 `https://q.us-east-1.amazonaws.com` 或 `https://q.eu-central-1.amazonaws.com`。模型分页与区域重试只在所选域名体系内进行，Token 刷新地址不变。
 
 ## 账号配置

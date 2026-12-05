@@ -21,6 +21,22 @@ func TestKiro4NewAPIContracts(t *testing.T) {
 	base := "https://management.us-east-1.kiro.dev"
 	config := json.RawMessage(`{"credentialType":"social"}`)
 
+	t.Run("channel_editor_model_metadata", func(t *testing.T) {
+		// The options endpoint uses cloned metadata. An empty manifest list is
+		// cloned to nil and serialized as null, which crashes the channel editor.
+		registry := NewRegistry()
+		_, err := registry.Register(string(source), Options{})
+		require.NoError(t, err)
+		snapshot := registry.Snapshot()
+		require.Len(t, snapshot.Override, 1)
+		models, err := json.Marshal(snapshot.Override[0].Models)
+		require.NoError(t, err)
+		var choices []string
+		require.NoError(t, json.Unmarshal(models, &choices))
+		require.NotNil(t, choices, "channel editor models must serialize as an array, got %s", models)
+		require.NotEmpty(t, choices)
+	})
+
 	t.Run("login_and_refresh", func(t *testing.T) {
 		var requests []FetchRequest
 		ctx := WithFetcher(context.Background(), func(_ context.Context, r FetchRequest) (FetchResponse, error) {

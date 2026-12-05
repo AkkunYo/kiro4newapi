@@ -50,7 +50,7 @@ SOFTWARE.
 
 // src/common.js
 var PLUGIN_KEY = "akkunyo-kiro";
-var VERSION = "0.1.2";
+var VERSION = "0.1.3";
 var DEFAULT_BASE_URL = "https://management.us-east-1.kiro.dev";
 var API_REGIONS = ["us-east-1", "eu-central-1"];
 var SOCIAL_ARN = "arn:aws:codewhisperer:us-east-1:699475941385:profile/EHGA3GRVQMUK";
@@ -229,6 +229,9 @@ var meta = {
   },
   icon: "text:K",
   baseUrl: DEFAULT_BASE_URL,
+  // Empty lists become null when the host clones metadata for the channel editor.
+  // Account-specific choices are fetched through ListAvailableModels.
+  models: ["auto"],
   allowedHosts: [
     "app.kiro.dev",
     "q.us-east-1.amazonaws.com",

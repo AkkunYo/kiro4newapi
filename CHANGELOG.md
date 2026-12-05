@@ -1,3 +1,11 @@
+# v0.1.3
+
+- 修复 New API 渠道编辑中的提供商选择页因模型元数据为 `null` 而崩溃。
+- 声明 `auto` 作为默认模型候选，账号可用模型通过“获取模型列表”查询。
+- 增加宿主元数据序列化回归检查。更新插件后刷新管理页。
+
+Fixes the channel provider picker crash caused by null model metadata. Declares `auto` as a default choice, with account models available through Fetch from Upstream. Refresh the console after updating the plugin.
+
 # v0.1.2
 
 - 新建渠道默认使用 `management.<region>.kiro.dev`，推理与签名重试自动使用配套 `runtime` 域。
