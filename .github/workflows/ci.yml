@@ -32,6 +32,9 @@ jobs:
           - version: rc.51
             revision: c9c6da2786b6a0912215127e78e28fbc6650c85f
             sha256: de8ce65cbfaf9f72bd77f44d693710f58b972d8cec52fe28794477bcb255dacd
+          - version: rc.52
+            revision: 04dfcbb7128982d78b63a2ecb15f6d20c7305f44
+            sha256: 231df284269fb655489635de17f29e3b142f9f1a502f5faab1e595cb2127f46f
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

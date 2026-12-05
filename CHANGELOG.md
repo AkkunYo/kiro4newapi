@@ -1,3 +1,15 @@
+# v0.1.2
+
+- 新建渠道默认使用 `management.<region>.kiro.dev`，推理与签名重试自动使用配套 `runtime` 域。
+- 保留已配置的 AWS Base URL；模型分页、额度查询及区域重试保持所选域名体系。
+- 模型列表使用配置的客户端版本；额度查询遇到版本淘汰时再用该版本重试。
+- 保留 Claude Code 的 ToolSearch 结构化引用，映射不兼容的工具调用 ID，按轮次过滤重复和孤立的结果。
+- OpenAI 流式请求默认保留上游原生推理；显式关闭推理时不输出原生推理内容。宿主验证新增 rc.52。
+- 兼容模型分页中的 `null` 集合；新增两套域名、两个区域的实际宿主路由测试。
+- 已有渠道需在升级后修改 Base URL 才会切换；真实账号兼容性尚未验证。
+
+New channels default to the Kiro management host with matching runtime inference. Existing AWS bases remain supported. Model/usage retries stay within one domain family; host tests cover both families and regions. Existing channels need a Base URL change after upgrading. Live-account compatibility remains unverified.
+
 # v0.1.1
 
 - 修复 Chat Completions 的原始 reasoning_effort 被宿主预算转换覆盖；保留 Grok max 映射与 GPT none 原生参数。

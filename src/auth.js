@@ -7,6 +7,8 @@ import {
   codeOf,
   tokenRejected,
   base,
+  clientVersion,
+  USAGE_CLIENT_VERSION,
 } from "./common.js";
 
 const deviceGrant = "urn:ietf:params:oauth:grant-type:device_code";
@@ -358,7 +360,10 @@ export function login(ctx, input) {
     },
   };
 }
-export function signRequest(ctx) {
+export function managementAgent(version, id) {
+  return "aws-sdk-js/1.0.0 KiroIDE-" + version + "-" + id;
+}
+export function signRequest(ctx, request = {}) {
   base(ctx);
   const cfg = settings(ctx),
     c = ctx.credential;
@@ -368,9 +373,7 @@ export function signRequest(ctx) {
     throw new Error("Credential type must match this channel");
   const key = required(c ? c.accessToken : ctx.apiKey, "access token"),
     id = machineId(c, c ? "" : key);
-  const version = /^[\d.]{1,32}$/.test(cfg.clientVersion)
-    ? cfg.clientVersion
-    : "1.4.5";
+  let version = clientVersion(ctx);
   const headers = {
     Authorization: "Bearer " + key,
     "x-amzn-codewhisperer-optout": "true",
@@ -384,6 +387,30 @@ export function signRequest(ctx) {
     "amz-sdk-invocation-id": utils.uuid(),
     "amz-sdk-request": "attempt=1; max=3",
   };
+  const management =
+    /^https:\/\/[^/?#]+\/(ListAvailableModels|getUsageLimits)(\?|$)/.exec(
+      request.url || "",
+    );
+  if (management) {
+    // The host signs each management step without its continuation state.
+    // The quota retry supplies the real agent as a step header before signing.
+    if (
+      management[1] === "getUsageLimits" &&
+      !Object.entries(request.headers || {}).some(
+        ([name, value]) =>
+          name.toLowerCase() === "x-amz-user-agent" &&
+          value === managementAgent(version, id),
+      )
+    ) {
+      version = USAGE_CLIENT_VERSION;
+    }
+    headers["x-amz-user-agent"] = managementAgent(version, id);
+    headers["User-Agent"] =
+      "aws-sdk-js/1.0.0 ua/2.1 os/darwin lang/js md/nodejs#22.19.0 api/codewhispererruntime#1.0.0 m/N,E KiroIDE-" +
+      version +
+      "-" +
+      id;
+  }
   if (!c) headers.tokentype = "API_KEY";
   else if (String(c.tokenType).toUpperCase() === "EXTERNAL_IDP")
     headers.tokentype = "EXTERNAL_IDP";

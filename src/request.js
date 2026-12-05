@@ -6,6 +6,7 @@ import {
   validBase64,
   estimate,
   base,
+  inferenceURL,
   clone,
 } from "./common.js";
 
@@ -155,7 +156,7 @@ export function chatToClaude(req) {
             type:
               req.thinking?.type === "disabled"
                 ? "disabled"
-                : req.reasoning_effort === "none"
+                : String(req.reasoning_effort).trim().toLowerCase() === "none"
                   ? ""
                   : "enabled",
           },
@@ -265,29 +266,66 @@ export function reasoning(req, model, suffix) {
           "</max_thinking_length>";
   return { enabled, fields, prefix };
 }
-function user(content, model) {
+function toolID(id) {
+  return id.length >= 1 && id.length <= 64 && !/[^A-Za-z0-9_-]/.test(id)
+    ? id
+    : "toolu_" + utils.sha256(id).slice(0, 58);
+}
+function toolResultContent(content, images, names, active) {
+  const parts = [],
+    text = [];
+  function flush() {
+    if (text.length) parts.push({ text: text.splice(0).join("\n") });
+  }
+  for (const block of blocks(content)) {
+    if (block.type === "text") text.push(String(block.text || ""));
+    else if (block.type === "image") {
+      images.push(image(block.source));
+      text.push("[image #" + images.length + " attached to this message]");
+    } else if (block.type === "tool_reference") {
+      if (typeof block.tool_name !== "string" || !block.tool_name.trim())
+        throw new Error("tool_reference requires a nonempty tool_name");
+      const name = toolName(block.tool_name, names);
+      if (active && !active.has(name))
+        throw new Error(
+          "tool_reference requires a matching active tool definition",
+        );
+      flush();
+      parts.push({ ...block, tool_name: name });
+    }
+  }
+  flush();
+  return parts.length ? parts : [{ text: "" }];
+}
+function user(content, model, names, active, previous) {
   const texts = [],
     images = [],
-    results = [];
+    results = [],
+    pending = new Map((previous?.toolUses || []).map((t) => [t.toolUseId, t])),
+    answered = new Set(),
+    ids = new Set();
   for (const b of content) {
     if (b.type === "text") texts.push(String(b.text || ""));
     else if (b.type === "image") images.push(image(b.source));
-    else if (b.type === "tool_result" && b.tool_use_id) {
-      const resultBlocks = blocks(b.content);
-      for (const nested of resultBlocks)
-        if (nested.type === "image") images.push(image(nested.source));
+    else if (b.type === "tool_result") {
+      const call = pending.get(b.tool_use_id);
+      if (!call) continue;
+      pending.delete(b.tool_use_id);
+      answered.add(call);
+      const id = toolID(b.tool_use_id);
+      if (ids.has(id)) throw new Error("Ambiguous tool IDs after mapping");
+      ids.add(id);
+      call.toolUseId = id;
       results.push({
-        toolUseId: b.tool_use_id,
-        content: [
-          {
-            text: typeof b.content === "string" ? b.content : textOf(b.content),
-          },
-        ],
+        toolUseId: id,
+        content: toolResultContent(b.content, images, names, active),
         status: b.is_error ? "error" : "success",
       });
     } else if (!["thinking", "redacted_thinking"].includes(b.type))
       throw new Error("Unsupported user content type");
   }
+  if (previous?.toolUses)
+    previous.toolUses = previous.toolUses.filter((t) => answered.has(t));
   return {
     content: texts.join("\n"),
     modelId: model,
@@ -300,7 +338,7 @@ function user(content, model) {
 }
 function assistant(content, names) {
   const toolUses = content
-    .filter((b) => b.type === "tool_use" && b.id && b.name)
+    .filter((b) => b.type === "tool_use" && typeof b.id === "string" && b.name)
     .map((b) => {
       if (b.input != null && !object(b.input))
         throw new Error("Tool history input must be a JSON object");
@@ -336,19 +374,32 @@ export function convertRequest(ctx, request) {
     "$1-$2.$3",
   );
   if (!model) throw new Error("Model is required");
-  const thinking = reasoning(req, model, suffix),
+  const hideReasoning =
+    chat &&
+    (String(request.body.reasoning_effort).trim().toLowerCase() === "none" ||
+      req.thinking?.type === "disabled");
+  const thinking = reasoning(req, model, suffix && !hideReasoning),
     names = Object.create(null);
-  const tools = (req.tools || []).map((t) => ({
-    toolSpecification: {
-      name: toolName(t.name, names),
-      description: Array.from(String(t.description || t.name))
-        .slice(0, 10000)
-        .join(""),
-      inputSchema: {
-        json: schema(t.input_schema),
+  const defined = new Set(),
+    active = new Set(),
+    tools = [];
+  for (const t of req.tools || []) {
+    const name = toolName(t.name, names);
+    if (defined.has(name.toLowerCase())) continue;
+    defined.add(name.toLowerCase());
+    active.add(name);
+    tools.push({
+      toolSpecification: {
+        name,
+        description: Array.from(String(t.description || t.name))
+          .slice(0, 10000)
+          .join(""),
+        inputSchema: {
+          json: schema(t.input_schema),
+        },
       },
-    },
-  }));
+    });
+  }
   const messages = [];
   for (const m of req.messages || []) {
     if (!["user", "assistant"].includes(m.role))
@@ -360,7 +411,7 @@ export function convertRequest(ctx, request) {
   while (messages.length && messages[messages.length - 1].role === "assistant")
     messages.pop();
   if (!messages.length) throw new Error("Request has no user message");
-  const current = user(messages.pop().content, model),
+  const last = messages.pop(),
     history = [];
   const system = textOf(req.system),
     lead =
@@ -379,30 +430,23 @@ export function convertRequest(ctx, request) {
   for (const m of messages)
     history.push(
       m.role === "user"
-        ? { userInputMessage: user(m.content, model) }
+        ? {
+            userInputMessage: user(
+              m.content,
+              model,
+              names,
+              null,
+              history[history.length - 1]?.assistantResponseMessage,
+            ),
+          }
         : { assistantResponseMessage: assistant(m.content, names) },
     );
-  // Keep only matched calls/results, including historical orphan results.
-  const pending = new Map(),
-    answered = new Set();
-  for (const h of [...history, { userInputMessage: current }]) {
-    for (const t of h.assistantResponseMessage?.toolUses || [])
-      pending.set(t.toolUseId, t);
-    const context = h.userInputMessage?.userInputMessageContext;
-    if (context)
-      context.toolResults = context.toolResults.filter((t) => {
-        if (!pending.has(t.toolUseId)) return false;
-        answered.add(pending.get(t.toolUseId));
-        pending.delete(t.toolUseId);
-        return true;
-      });
-  }
-  for (const h of history)
-    if (h.assistantResponseMessage?.toolUses)
-      h.assistantResponseMessage.toolUses =
-        h.assistantResponseMessage.toolUses.filter((t) => answered.has(t));
-  const defined = new Set(
-    tools.map((t) => t.toolSpecification.name.toLowerCase()),
+  const current = user(
+    last.content,
+    model,
+    names,
+    active,
+    history[history.length - 1]?.assistantResponseMessage,
   );
   for (const h of history)
     for (const t of h.assistantResponseMessage?.toolUses || [])
@@ -442,14 +486,17 @@ export function convertRequest(ctx, request) {
   );
   return {
     body,
-    path: "/generateAssistantResponse",
+    url: inferenceURL(ctx),
     method: "POST",
     stream: true,
     state: {
       model,
       clientStream: Boolean(request.stream),
       chat,
-      thinking: thinking.enabled,
+      thinking: thinking.enabled && !hideReasoning,
+      ...(chat && request.stream && !hideReasoning
+        ? { nativeStreamThinking: true }
+        : {}),
       names,
       inputTokens: estimate(JSON.stringify(req)),
       ...(signed ? { retryBody: body } : {}),

@@ -307,6 +307,11 @@ test("signature rejection retries once, preserving current body and stripping re
   const old = initial.body.conversationState,
     newState = output.next.body.conversationState;
   assert.equal(
+    initial.url,
+    "https://runtime.us-east-1.kiro.dev/generateAssistantResponse",
+  );
+  assert.equal(output.next.url, initial.url);
+  assert.equal(
     newState.history[1].assistantResponseMessage.reasoningContent,
     undefined,
   );

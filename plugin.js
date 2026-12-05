@@ -50,7 +50,9 @@ SOFTWARE.
 
 // src/common.js
 var PLUGIN_KEY = "akkunyo-kiro";
-var VERSION = "0.1.1";
+var VERSION = "0.1.2";
+var DEFAULT_BASE_URL = "https://management.us-east-1.kiro.dev";
+var API_REGIONS = ["us-east-1", "eu-central-1"];
 var SOCIAL_ARN = "arn:aws:codewhisperer:us-east-1:699475941385:profile/EHGA3GRVQMUK";
 var IDC_ARN = "arn:aws:codewhisperer:us-east-1:638616132270:profile/AAAACCCCXXXX";
 var AUTH_REGIONS = [
@@ -88,8 +90,13 @@ var defaults = {
   authRegion: "us-east-1",
   profileArn: "",
   startUrl: "",
-  clientVersion: "1.4.5"
+  clientVersion: "1.6.42"
 };
+var USAGE_CLIENT_VERSION = "0.9.2";
+function clientVersion(ctx) {
+  const version = settings(ctx).clientVersion;
+  return /^[\d.]{1,32}$/.test(version) ? version : defaults.clientVersion;
+}
 function settings(ctx) {
   return { ...defaults, ...ctx.config || {} };
 }
@@ -104,14 +111,15 @@ function region(value) {
   return value;
 }
 function base(ctx) {
-  const value = String(
-    ctx.baseUrl || "https://q.us-east-1.amazonaws.com"
-  ).replace(/\/+$/, "");
-  if (!/^https:\/\/q\.[a-z]{2}(?:-[a-z]+)+-\d\.amazonaws\.com$/.test(value))
+  const value = String(ctx.baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
+  if (!/^https:\/\/q\.[a-z]{2}(?:-[a-z]+)+-\d\.amazonaws\.com$/.test(value) && !API_REGIONS.some((r) => value === "https://management." + r + ".kiro.dev"))
     throw new Error(
-      "Base URL must be an HTTPS Kiro q.<region>.amazonaws.com endpoint"
+      "Base URL must be https://management.<region>.kiro.dev (us-east-1 or eu-central-1), or an HTTPS q.<region>.amazonaws.com endpoint; runtime is selected automatically"
     );
   return value;
+}
+function inferenceURL(ctx) {
+  return base(ctx).replace("https://management.", "https://runtime.") + "/generateAssistantResponse";
 }
 function json(value, label = "Kiro response") {
   if (typeof value !== "string") return value;
@@ -220,11 +228,13 @@ var meta = {
     zh: "Kiro \u6A21\u578B\u3001\u767B\u5F55\u6388\u6743\u3001Token \u5237\u65B0\u4E0E Credit \u989D\u5EA6"
   },
   icon: "text:K",
-  baseUrl: "https://q.us-east-1.amazonaws.com",
+  baseUrl: DEFAULT_BASE_URL,
   allowedHosts: [
     "app.kiro.dev",
     "q.us-east-1.amazonaws.com",
     "q.eu-central-1.amazonaws.com",
+    ...API_REGIONS.map((r) => "runtime." + r + ".kiro.dev"),
+    ...API_REGIONS.map((r) => "management." + r + ".kiro.dev"),
     ...AUTH_REGIONS.map((r) => "oidc." + r + ".amazonaws.com"),
     ...AUTH_REGIONS.map((r) => "prod." + r + ".auth.desktop.kiro.dev")
   ],
@@ -291,7 +301,7 @@ var meta = {
       clientVersion: {
         type: "string",
         title: { en: "Kiro client version", zh: "Kiro \u5BA2\u6237\u7AEF\u7248\u672C" },
-        default: "1.4.5"
+        default: defaults.clientVersion
       }
     }
   }
@@ -591,7 +601,10 @@ function login(ctx, input) {
     }
   };
 }
-function signRequest(ctx) {
+function managementAgent(version, id) {
+  return "aws-sdk-js/1.0.0 KiroIDE-" + version + "-" + id;
+}
+function signRequest(ctx, request = {}) {
   base(ctx);
   const cfg = settings(ctx), c = ctx.credential;
   if (!c && cfg.credentialType !== "api_key")
@@ -599,7 +612,7 @@ function signRequest(ctx) {
   if (c && c.type !== cfg.credentialType)
     throw new Error("Credential type must match this channel");
   const key = required(c ? c.accessToken : ctx.apiKey, "access token"), id = machineId(c, c ? "" : key);
-  const version = /^[\d.]{1,32}$/.test(cfg.clientVersion) ? cfg.clientVersion : "1.4.5";
+  let version = clientVersion(ctx);
   const headers = {
     Authorization: "Bearer " + key,
     "x-amzn-codewhisperer-optout": "true",
@@ -609,6 +622,18 @@ function signRequest(ctx) {
     "amz-sdk-invocation-id": utils.uuid(),
     "amz-sdk-request": "attempt=1; max=3"
   };
+  const management = /^https:\/\/[^/?#]+\/(ListAvailableModels|getUsageLimits)(\?|$)/.exec(
+    request.url || ""
+  );
+  if (management) {
+    if (management[1] === "getUsageLimits" && !Object.entries(request.headers || {}).some(
+      ([name, value]) => name.toLowerCase() === "x-amz-user-agent" && value === managementAgent(version, id)
+    )) {
+      version = USAGE_CLIENT_VERSION;
+    }
+    headers["x-amz-user-agent"] = managementAgent(version, id);
+    headers["User-Agent"] = "aws-sdk-js/1.0.0 ua/2.1 os/darwin lang/js md/nodejs#22.19.0 api/codewhispererruntime#1.0.0 m/N,E KiroIDE-" + version + "-" + id;
+  }
   if (!c) headers.tokentype = "API_KEY";
   else if (String(c.tokenType).toUpperCase() === "EXTERNAL_IDP")
     headers.tokentype = "EXTERNAL_IDP";
@@ -753,7 +778,7 @@ function chatToClaude(req) {
       thinking: {
         // No enabled thinking for effort=none, but still send GPT's
         // native effort field. An explicit disabled flag still wins.
-        type: req.thinking?.type === "disabled" ? "disabled" : req.reasoning_effort === "none" ? "" : "enabled"
+        type: req.thinking?.type === "disabled" ? "disabled" : String(req.reasoning_effort).trim().toLowerCase() === "none" ? "" : "enabled"
       },
       output_config: { effort: req.reasoning_effort }
     } : {}
@@ -822,27 +847,58 @@ function reasoning(req, model, suffix) {
   const prefix = !enabled || fields ? "" : native || req.thinking?.type === "adaptive" ? "<thinking_mode>adaptive</thinking_mode><thinking_effort>" + effort + "</thinking_effort>" : "<thinking_mode>enabled</thinking_mode><max_thinking_length>" + budget + "</max_thinking_length>";
   return { enabled, fields, prefix };
 }
-function user(content, model) {
-  const texts = [], images = [], results = [];
+function toolID(id) {
+  return id.length >= 1 && id.length <= 64 && !/[^A-Za-z0-9_-]/.test(id) ? id : "toolu_" + utils.sha256(id).slice(0, 58);
+}
+function toolResultContent(content, images, names, active) {
+  const parts = [], text = [];
+  function flush() {
+    if (text.length) parts.push({ text: text.splice(0).join("\n") });
+  }
+  for (const block of blocks(content)) {
+    if (block.type === "text") text.push(String(block.text || ""));
+    else if (block.type === "image") {
+      images.push(image(block.source));
+      text.push("[image #" + images.length + " attached to this message]");
+    } else if (block.type === "tool_reference") {
+      if (typeof block.tool_name !== "string" || !block.tool_name.trim())
+        throw new Error("tool_reference requires a nonempty tool_name");
+      const name = toolName(block.tool_name, names);
+      if (active && !active.has(name))
+        throw new Error(
+          "tool_reference requires a matching active tool definition"
+        );
+      flush();
+      parts.push({ ...block, tool_name: name });
+    }
+  }
+  flush();
+  return parts.length ? parts : [{ text: "" }];
+}
+function user(content, model, names, active, previous) {
+  const texts = [], images = [], results = [], pending = new Map((previous?.toolUses || []).map((t) => [t.toolUseId, t])), answered = /* @__PURE__ */ new Set(), ids = /* @__PURE__ */ new Set();
   for (const b of content) {
     if (b.type === "text") texts.push(String(b.text || ""));
     else if (b.type === "image") images.push(image(b.source));
-    else if (b.type === "tool_result" && b.tool_use_id) {
-      const resultBlocks = blocks(b.content);
-      for (const nested of resultBlocks)
-        if (nested.type === "image") images.push(image(nested.source));
+    else if (b.type === "tool_result") {
+      const call = pending.get(b.tool_use_id);
+      if (!call) continue;
+      pending.delete(b.tool_use_id);
+      answered.add(call);
+      const id = toolID(b.tool_use_id);
+      if (ids.has(id)) throw new Error("Ambiguous tool IDs after mapping");
+      ids.add(id);
+      call.toolUseId = id;
       results.push({
-        toolUseId: b.tool_use_id,
-        content: [
-          {
-            text: typeof b.content === "string" ? b.content : textOf(b.content)
-          }
-        ],
+        toolUseId: id,
+        content: toolResultContent(b.content, images, names, active),
         status: b.is_error ? "error" : "success"
       });
     } else if (!["thinking", "redacted_thinking"].includes(b.type))
       throw new Error("Unsupported user content type");
   }
+  if (previous?.toolUses)
+    previous.toolUses = previous.toolUses.filter((t) => answered.has(t));
   return {
     content: texts.join("\n"),
     modelId: model,
@@ -852,7 +908,7 @@ function user(content, model) {
   };
 }
 function assistant(content, names) {
-  const toolUses = content.filter((b) => b.type === "tool_use" && b.id && b.name).map((b) => {
+  const toolUses = content.filter((b) => b.type === "tool_use" && typeof b.id === "string" && b.name).map((b) => {
     if (b.input != null && !object(b.input))
       throw new Error("Tool history input must be a JSON object");
     return {
@@ -884,16 +940,24 @@ function convertRequest(ctx, request) {
     "$1-$2.$3"
   );
   if (!model) throw new Error("Model is required");
-  const thinking = reasoning(req, model, suffix), names = /* @__PURE__ */ Object.create(null);
-  const tools = (req.tools || []).map((t) => ({
-    toolSpecification: {
-      name: toolName(t.name, names),
-      description: Array.from(String(t.description || t.name)).slice(0, 1e4).join(""),
-      inputSchema: {
-        json: schema(t.input_schema)
+  const hideReasoning = chat && (String(request.body.reasoning_effort).trim().toLowerCase() === "none" || req.thinking?.type === "disabled");
+  const thinking = reasoning(req, model, suffix && !hideReasoning), names = /* @__PURE__ */ Object.create(null);
+  const defined = /* @__PURE__ */ new Set(), active = /* @__PURE__ */ new Set(), tools = [];
+  for (const t of req.tools || []) {
+    const name = toolName(t.name, names);
+    if (defined.has(name.toLowerCase())) continue;
+    defined.add(name.toLowerCase());
+    active.add(name);
+    tools.push({
+      toolSpecification: {
+        name,
+        description: Array.from(String(t.description || t.name)).slice(0, 1e4).join(""),
+        inputSchema: {
+          json: schema(t.input_schema)
+        }
       }
-    }
-  }));
+    });
+  }
   const messages = [];
   for (const m of req.messages || []) {
     if (!["user", "assistant"].includes(m.role))
@@ -905,7 +969,7 @@ function convertRequest(ctx, request) {
   while (messages.length && messages[messages.length - 1].role === "assistant")
     messages.pop();
   if (!messages.length) throw new Error("Request has no user message");
-  const current = user(messages.pop().content, model), history = [];
+  const last = messages.pop(), history = [];
   const system = textOf(req.system), lead = thinking.prefix && !/<thinking_mode>|<max_thinking_length>/.test(system) ? [thinking.prefix, system].filter(Boolean).join("\n") : system;
   if (lead)
     history.push(
@@ -918,26 +982,22 @@ function convertRequest(ctx, request) {
     );
   for (const m of messages)
     history.push(
-      m.role === "user" ? { userInputMessage: user(m.content, model) } : { assistantResponseMessage: assistant(m.content, names) }
+      m.role === "user" ? {
+        userInputMessage: user(
+          m.content,
+          model,
+          names,
+          null,
+          history[history.length - 1]?.assistantResponseMessage
+        )
+      } : { assistantResponseMessage: assistant(m.content, names) }
     );
-  const pending = /* @__PURE__ */ new Map(), answered = /* @__PURE__ */ new Set();
-  for (const h of [...history, { userInputMessage: current }]) {
-    for (const t of h.assistantResponseMessage?.toolUses || [])
-      pending.set(t.toolUseId, t);
-    const context = h.userInputMessage?.userInputMessageContext;
-    if (context)
-      context.toolResults = context.toolResults.filter((t) => {
-        if (!pending.has(t.toolUseId)) return false;
-        answered.add(pending.get(t.toolUseId));
-        pending.delete(t.toolUseId);
-        return true;
-      });
-  }
-  for (const h of history)
-    if (h.assistantResponseMessage?.toolUses)
-      h.assistantResponseMessage.toolUses = h.assistantResponseMessage.toolUses.filter((t) => answered.has(t));
-  const defined = new Set(
-    tools.map((t) => t.toolSpecification.name.toLowerCase())
+  const current = user(
+    last.content,
+    model,
+    names,
+    active,
+    history[history.length - 1]?.assistantResponseMessage
   );
   for (const h of history)
     for (const t of h.assistantResponseMessage?.toolUses || [])
@@ -973,14 +1033,15 @@ function convertRequest(ctx, request) {
   );
   return {
     body,
-    path: "/generateAssistantResponse",
+    url: inferenceURL(ctx),
     method: "POST",
     stream: true,
     state: {
       model,
       clientStream: Boolean(request.stream),
       chat,
-      thinking: thinking.enabled,
+      thinking: thinking.enabled && !hideReasoning,
+      ...chat && request.stream && !hideReasoning ? { nativeStreamThinking: true } : {},
       names,
       inputTokens: estimate(JSON.stringify(req)),
       ...signed ? { retryBody: body } : {}
@@ -1224,7 +1285,7 @@ function convertStreamEvent(ctx, input) {
     s.open = -1;
   }
   function append(kind, text) {
-    if (!text || kind === "thinking" && !s.thinking) return;
+    if (!text) return;
     if (s.open < 0 || s.content[s.open].type !== kind) {
       close();
       s.open = s.content.length;
@@ -1255,7 +1316,7 @@ function convertStreamEvent(ctx, input) {
       parseText("", true);
       const t = typeof data.text === "string" ? data.text : "";
       count(s, t);
-      append("thinking", t);
+      if (s.thinking || s.nativeStreamThinking) append("thinking", t);
       if (s.thinking && data.signature) {
         const block = [...s.content].reverse().find((b) => b.type === "thinking");
         if (block) block.signature = String(data.signature);
@@ -1429,12 +1490,12 @@ function convertStreamEvent(ctx, input) {
 // src/management.js
 function attempts(ctx, kind) {
   const primary = base(ctx), arn = profile(ctx, false), urls = [];
+  const kiro = primary.startsWith("https://management.");
   const regions = [
     primary,
-    ...[
-      "https://q.us-east-1.amazonaws.com",
-      "https://q.eu-central-1.amazonaws.com"
-    ].filter((v) => v !== primary)
+    ...API_REGIONS.map(
+      (r) => kiro ? "https://management." + r + ".kiro.dev" : "https://q." + r + ".amazonaws.com"
+    ).filter((v) => v !== primary)
   ];
   for (const endpoint of regions)
     for (const p of arn ? ["", arn] : [""])
@@ -1449,23 +1510,51 @@ function attempts(ctx, kind) {
 }
 function fallback(ctx, response, kind) {
   const state = ctx.state || {}, urls = attempts(ctx, kind), attempt = state.attempt || 0;
+  function follow(nextAttempt, effective) {
+    const next = { url: urls[nextAttempt], method: "GET" };
+    if (effective) {
+      const id = machineId(
+        ctx.credential,
+        ctx.credential ? "" : String(ctx.apiKey || "").trim()
+      );
+      next.headers = {
+        "x-amz-user-agent": managementAgent(clientVersion(ctx), id)
+      };
+    }
+    return {
+      next,
+      state: {
+        attempt: nextAttempt,
+        ...effective ? { effective: true } : {}
+      }
+    };
+  }
+  const body = typeof response.body === "string" ? response.body : JSON.stringify(response.body);
+  if (response.status === 403 && /FEATURE_NOT_SUPPORTED|This version of Kiro is no longer supported/.test(
+    body
+  )) {
+    if (kind === "balance" && !state.effective && clientVersion(ctx) !== USAGE_CLIENT_VERSION)
+      return follow(attempt, true);
+    const message2 = "Kiro IDE version " + clientVersion(ctx) + " is no longer supported (FEATURE_NOT_SUPPORTED)";
+    return {
+      error: kind === "balance" ? message2 : { status: 403, code: "kiro_version_unsupported", message: message2 }
+    };
+  }
   const retry = !tokenRejected(response.status, response.body) && (response.status === 403 || response.status === 400 && /Invalid profileArn|Improperly formed request/.test(
     response.body || ""
   ));
   if (retry && attempt + 1 < urls.length)
-    return {
-      next: { url: urls[attempt + 1], method: "GET" },
-      state: { attempt: attempt + 1 }
-    };
+    return follow(attempt + 1, kind === "balance" && state.effective);
 }
 function models(ctx, response) {
   if (response.status < 200 || response.status >= 300)
     return fallback(ctx, response, "models") || upstreamError(response.status, response.body);
   const data = json(response.body), state = ctx.state || {};
-  if (!Array.isArray(data?.models)) return upstreamError(502, "");
+  if (!object(data) || data.models != null && !Array.isArray(data.models))
+    return upstreamError(502, "");
   const all = [
     ...state.models || [],
-    ...data.models.filter((m) => typeof m.modelId === "string" && m.modelId).map((m) => ({
+    ...(data.models || []).filter((m) => typeof m.modelId === "string" && m.modelId).map((m) => ({
       id: m.modelId,
       object: "model",
       created: 0,
@@ -1517,7 +1606,7 @@ function convertResponse(ctx, response) {
     return {
       next: {
         body,
-        path: "/generateAssistantResponse",
+        url: inferenceURL(ctx),
         method: "POST",
         stream: true
       },

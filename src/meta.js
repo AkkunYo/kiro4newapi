@@ -1,4 +1,11 @@
-import { PLUGIN_KEY, VERSION, AUTH_REGIONS } from "./common.js";
+import {
+  PLUGIN_KEY,
+  VERSION,
+  AUTH_REGIONS,
+  API_REGIONS,
+  DEFAULT_BASE_URL,
+  defaults,
+} from "./common.js";
 export const meta = {
   apiVersion: 1,
   key: PLUGIN_KEY,
@@ -11,11 +18,13 @@ export const meta = {
     zh: "Kiro 模型、登录授权、Token 刷新与 Credit 额度",
   },
   icon: "text:K",
-  baseUrl: "https://q.us-east-1.amazonaws.com",
+  baseUrl: DEFAULT_BASE_URL,
   allowedHosts: [
     "app.kiro.dev",
     "q.us-east-1.amazonaws.com",
     "q.eu-central-1.amazonaws.com",
+    ...API_REGIONS.map((r) => "runtime." + r + ".kiro.dev"),
+    ...API_REGIONS.map((r) => "management." + r + ".kiro.dev"),
     ...AUTH_REGIONS.map((r) => "oidc." + r + ".amazonaws.com"),
     ...AUTH_REGIONS.map((r) => "prod." + r + ".auth.desktop.kiro.dev"),
   ],
@@ -82,7 +91,7 @@ export const meta = {
       clientVersion: {
         type: "string",
         title: { en: "Kiro client version", zh: "Kiro 客户端版本" },
-        default: "1.4.5",
+        default: defaults.clientVersion,
       },
     },
   },

@@ -4,21 +4,23 @@
 
 A native Kiro provider plugin for New API. Upload one `plugin.js`; New API owns credentials, token refresh, routing and account scheduling. No separate CPA process is required.
 
-Ported from [kiro4cpa-plugin](https://github.com/AkkunYo/kiro4cpa-plugin) at `1582a9c`, including applicable [kiro.rs v0.9.9](https://github.com/ZyphrZero/kiro.rs/releases/tag/v0.9.9) changes. Tested against **New API v1.0.0-rc.50 and rc.51**, pinned at `f2aa9123` and `c9c6da27`. Prefer rc.51, which fixes a host crash on some CPUs without AVX. Older hosts without Provider part support cannot load it.
+Ported from [kiro4cpa-plugin](https://github.com/AkkunYo/kiro4cpa-plugin). The protocol reference for v0.1.2 is [kiro.rs v0.9.11](https://github.com/ZyphrZero/kiro.rs/releases/tag/v0.9.11). Tested against **New API v1.0.0-rc.50, rc.51 and [rc.52](https://github.com/QuantumNous/new-api/releases/tag/v1.0.0-rc.52)**. Older hosts without Provider part support cannot load it.
 
 ## Install
 
 1. Download `plugin.js` from [Releases](https://github.com/AkkunYo/kiro4newapi/releases). ZIP packages include documentation; verify with `SHA256SUMS`.
 2. Upload and enable it on New API's plugin page (`/task-plugins`). Name: **Kiro**; key: `akkunyo-kiro`.
-3. Create a plugin channel (type 61) bound to it. Base URL: `https://q.us-east-1.amazonaws.com`, or `https://q.eu-central-1.amazonaws.com` for Europe. Do not append `/v1`.
+3. Create a plugin channel (type 61) bound to it. The current source defaults to `https://management.us-east-1.kiro.dev`, or `https://management.eu-central-1.kiro.dev` for Europe. Inference automatically uses the matching `runtime` host. Do not enter a `runtime` URL or append `/v1`.
 4. Configure credentials, save the channel and sign in, or paste an API key. Fetch the live model list and configure model access, groups and pricing.
 5. Clients use your New API URL and token. Kiro credentials stay on the gateway.
 
 Upload the bundled root `plugin.js`, not individual files in `src/`. Kiro Credit windows do not determine what your gateway charges clients; the plugin does not configure prices.
 
+The new domain supports `us-east-1` and `eu-central-1`. Existing channels keep their saved AWS Base URL. After upgrading the plugin, change it to the `management` URL above, fetch models again and check quotas. Keep existing credentials and `profileArn`. To roll back, use `https://q.us-east-1.amazonaws.com` or `https://q.eu-central-1.amazonaws.com`. Model pagination and regional retries stay within the selected domain family; token refresh endpoints are unchanged.
+
 ## Credentials
 
-`credentialType`: `social`, `builder-id`, `iam`, or `api_key`. `loginMode`: `browser` or `import`. `authRegion` defaults to `us-east-1`, independently of the inference Base URL. Optional settings: `profileArn`, IAM `startUrl`, and `clientVersion` (default `1.4.5`).
+`credentialType`: `social`, `builder-id`, `iam`, or `api_key`. `loginMode`: `browser` or `import`. `authRegion` defaults to `us-east-1`, independently of the channel Base URL. Optional settings: `profileArn`, IAM `startUrl`, and `clientVersion` (default `1.6.42`).
 
 - **Google/GitHub:** select `social` + `browser`, then Sign in. Open the authorization link in the field description. After authorization, copy the **entire** `http://127.0.0.1:3128/oauth/callback?...` or `/signin/callback?...` address into the form, even if the page fails to load. Keep the exact path, state and login_option. The plugin verifies state and uses the host-held PKCE verifier. Avoid another local service using port 3128 during login.
 - **Builder ID/IAM:** select the type and auth region, then complete device authorization. IAM also requires `https://<directory>.awsapps.com/start` in `startUrl`.
@@ -53,10 +55,12 @@ bash scripts/test-host.sh /path/to/new-api-v1.0.0-rc.50
 
 Node 22+ is required only for development. esbuild bundles a synchronous ES module with no npm runtime dependencies. It uses no Node APIs, global fetch, environment variables or shared account state.
 
-The host test script temporarily adds two test files and removes them on exit. CI runs Node tests on Linux/macOS/Windows and actual MoeJS/provider contracts plus host request conversion, AWS framing, client response conversion and usage tests on Linux against both pinned host versions. Test credentials are placeholders; no Kiro network calls are made.
+The host test script temporarily adds two test files and removes them on exit. CI runs Node tests on Linux/macOS/Windows and MoeJS/provider contracts, host request conversion, AWS framing, client responses and usage tests on Linux against all three pinned host versions. Test credentials are placeholders; no Kiro network calls are made.
 
 MIT; see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). New API server code is not bundled and retains its own license.
 
 ## Review record
+
+2026-11-17: reviewed kiro.rs `c37fe5a` / [#171](https://github.com/ZyphrZero/kiro.rs/pull/171) and added default `kiro.dev` routing with AWS rollback support. New API sends its first model-list request directly to the channel Base URL, so the base uses `management`; inference and signature-rejection retries explicitly select the matching `runtime` URL. Host tests cover the first model request, pagination, quotas, both domain families and both regions. `models: null` can continue an empty page; an empty final list remains an error. No live account was used to verify the new domain.
 
 Checked 2026-11-15: the reference default branch still equals kiro.rs v0.9.9 (`7dfb2c21dea5d2fa3618fdd603279d7fcef89074`), so no new upstream logic needs importing. Port fixes cover explicit Chat effort loss, missing native GPT `none`, missing cache-write counts, partial usage incorrectly treated as zero, mismatched IDC imports, AWS errors/empty streams reported as success, and unanswered calls surviving reused tool IDs. Tests now cover the full host conversion chain; live-account and host limitations above remain. The local CodeGraph index is excluded by `.codegraph/` in `.gitignore`.

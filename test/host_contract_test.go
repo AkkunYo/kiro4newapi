@@ -18,7 +18,7 @@ func TestKiro4NewAPIContracts(t *testing.T) {
 	require.NoError(t, err)
 	plugin, err := CompilePlugin(string(source), Options{Now: func() time.Time { return time.Unix(1800000000, 0) }})
 	require.NoError(t, err)
-	base := "https://q.us-east-1.amazonaws.com"
+	base := "https://management.us-east-1.kiro.dev"
 	config := json.RawMessage(`{"credentialType":"social"}`)
 
 	t.Run("login_and_refresh", func(t *testing.T) {
@@ -42,7 +42,7 @@ func TestKiro4NewAPIContracts(t *testing.T) {
 		refreshed, err := plugin.CallRefresh(ctx, cc)
 		require.NoError(t, err)
 		assert.Equal(t, step.Result.AccountID, refreshed.AccountID)
-		signed, err := plugin.CallSignRequest(ctx, cc, "POST", base+"/generateAssistantResponse", nil, "")
+		signed, err := plugin.CallSignRequest(ctx, cc, "POST", "https://runtime.us-east-1.kiro.dev/generateAssistantResponse", nil, "")
 		require.NoError(t, err)
 		assert.Equal(t, "Bearer fixture-access", signed.Headers["Authorization"])
 	})

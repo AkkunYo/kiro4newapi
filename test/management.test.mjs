@@ -38,7 +38,7 @@ test("live model pagination preserves 500K context and deduplicates IDs", () => 
 test("management fallback is bounded; bearer rejection never tries other regions", () => {
   const failure = { status: 403, body: "Forbidden" };
   const next = plugin.convertResponse(modelCtx, failure);
-  assert.match(next.next.url, /q.eu-central-1/);
+  assert.match(next.next.url, /management.eu-central-1.kiro.dev/);
   assert.ok(
     plugin.convertResponse({ ...modelCtx, state: next.state }, failure).error,
   );
@@ -94,4 +94,39 @@ test("quota absence and authentication failure remain visible", () => {
   });
   assert.match(rejected.error, /credentials/);
   assert.equal(rejected.next, undefined);
+});
+
+test("retired IDE version is terminal for models; quota retries once at the same URL", () => {
+  const c = {
+    ...ctx,
+    apiKey: " fixture ",
+    config: { credentialType: "api_key", clientVersion: "7.1.2" },
+  };
+  const failure = {
+    status: 403,
+    body: { message: "This version of Kiro is no longer supported." },
+  };
+  const models = plugin.convertResponse({ ...c, path: "/v1/models" }, failure);
+  assert.equal(models.error.status, 403);
+  assert.match(models.error.message, /7\.1\.2/);
+  assert.equal(models.next, undefined);
+  const first = plugin.buildBalanceRequest(c);
+  assert.match(
+    plugin.signRequest(c, first).headers["User-Agent"],
+    /KiroIDE-0\.9\.2-/,
+  );
+  const retry = plugin.parseBalance({ ...c, state: first.state }, failure);
+  assert.equal(retry.next.url, first.url);
+  assert.match(
+    plugin.signRequest(c, retry.next).headers["User-Agent"],
+    /KiroIDE-7\.1\.2-/,
+  );
+  const rejected = plugin.parseBalance({ ...c, state: retry.state }, failure);
+  assert.match(rejected.error, /FEATURE_NOT_SUPPORTED/);
+  assert.equal(rejected.next, undefined);
+  const noUpgrade = plugin.parseBalance(
+    { ...c, config: { clientVersion: "0.9.2" } },
+    failure,
+  );
+  assert.equal(noUpgrade.next, undefined);
 });

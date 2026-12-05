@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 export const ctx = {
-  baseUrl: "https://q.us-east-1.amazonaws.com",
+  baseUrl: "https://management.us-east-1.kiro.dev",
   path: "/v1/messages",
   config: {},
 };

@@ -91,7 +91,7 @@
           "apiKey": "fixture-key"
         }
       ],
-      "expectedError": "Base URL must be an HTTPS Kiro"
+      "expectedError": "Base URL must be"
     }
   ]
 }

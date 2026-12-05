@@ -1,5 +1,7 @@
 export const PLUGIN_KEY = "akkunyo-kiro";
-export const VERSION = "0.1.1";
+export const VERSION = "0.1.2";
+export const DEFAULT_BASE_URL = "https://management.us-east-1.kiro.dev";
+export const API_REGIONS = ["us-east-1", "eu-central-1"];
 export const SOCIAL_ARN =
   "arn:aws:codewhisperer:us-east-1:699475941385:profile/EHGA3GRVQMUK";
 export const IDC_ARN =
@@ -39,8 +41,13 @@ export const defaults = {
   authRegion: "us-east-1",
   profileArn: "",
   startUrl: "",
-  clientVersion: "1.4.5",
+  clientVersion: "1.6.42",
 };
+export const USAGE_CLIENT_VERSION = "0.9.2";
+export function clientVersion(ctx) {
+  const version = settings(ctx).clientVersion;
+  return /^[\d.]{1,32}$/.test(version) ? version : defaults.clientVersion;
+}
 export function settings(ctx) {
   return { ...defaults, ...(ctx.config || {}) };
 }
@@ -58,14 +65,23 @@ export function region(value) {
   return value;
 }
 export function base(ctx) {
-  const value = String(
-    ctx.baseUrl || "https://q.us-east-1.amazonaws.com",
-  ).replace(/\/+$/, "");
-  if (!/^https:\/\/q\.[a-z]{2}(?:-[a-z]+)+-\d\.amazonaws\.com$/.test(value))
+  const value = String(ctx.baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
+  if (
+    !/^https:\/\/q\.[a-z]{2}(?:-[a-z]+)+-\d\.amazonaws\.com$/.test(value) &&
+    !API_REGIONS.some((r) => value === "https://management." + r + ".kiro.dev")
+  )
     throw new Error(
-      "Base URL must be an HTTPS Kiro q.<region>.amazonaws.com endpoint",
+      "Base URL must be https://management.<region>.kiro.dev (us-east-1 or eu-central-1), or an HTTPS q.<region>.amazonaws.com endpoint; runtime is selected automatically",
     );
   return value;
+}
+// The host sends the first model-list request directly to the channel base.
+// Keep that base on management; inference always chooses its paired runtime.
+export function inferenceURL(ctx) {
+  return (
+    base(ctx).replace("https://management.", "https://runtime.") +
+    "/generateAssistantResponse"
+  );
 }
 export function json(value, label = "Kiro response") {
   if (typeof value !== "string") return value;

@@ -1,24 +1,32 @@
 import {
   base,
+  API_REGIONS,
+  inferenceURL,
   query,
   json,
+  object,
   clone,
   codeOf,
   tokenRejected,
   upstreamError,
+  clientVersion,
+  USAGE_CLIENT_VERSION,
 } from "./common.js";
+import { machineId, managementAgent } from "./auth.js";
 import { profile } from "./request.js";
 
 function attempts(ctx, kind) {
   const primary = base(ctx),
     arn = profile(ctx, false),
     urls = [];
+  const kiro = primary.startsWith("https://management.");
   const regions = [
     primary,
-    ...[
-      "https://q.us-east-1.amazonaws.com",
-      "https://q.eu-central-1.amazonaws.com",
-    ].filter((v) => v !== primary),
+    ...API_REGIONS.map((r) =>
+      kiro
+        ? "https://management." + r + ".kiro.dev"
+        : "https://q." + r + ".amazonaws.com",
+    ).filter((v) => v !== primary),
   ];
   // Model fetching starts at the manifest URL, without a profile.
   for (const endpoint of regions)
@@ -38,6 +46,52 @@ function fallback(ctx, response, kind) {
   const state = ctx.state || {},
     urls = attempts(ctx, kind),
     attempt = state.attempt || 0;
+  function follow(nextAttempt, effective) {
+    const next = { url: urls[nextAttempt], method: "GET" };
+    if (effective) {
+      const id = machineId(
+        ctx.credential,
+        ctx.credential ? "" : String(ctx.apiKey || "").trim(),
+      );
+      next.headers = {
+        "x-amz-user-agent": managementAgent(clientVersion(ctx), id),
+      };
+    }
+    return {
+      next,
+      state: {
+        attempt: nextAttempt,
+        ...(effective ? { effective: true } : {}),
+      },
+    };
+  }
+  const body =
+    typeof response.body === "string"
+      ? response.body
+      : JSON.stringify(response.body);
+  if (
+    response.status === 403 &&
+    /FEATURE_NOT_SUPPORTED|This version of Kiro is no longer supported/.test(
+      body,
+    )
+  ) {
+    if (
+      kind === "balance" &&
+      !state.effective &&
+      clientVersion(ctx) !== USAGE_CLIENT_VERSION
+    )
+      return follow(attempt, true);
+    const message =
+      "Kiro IDE version " +
+      clientVersion(ctx) +
+      " is no longer supported (FEATURE_NOT_SUPPORTED)";
+    return {
+      error:
+        kind === "balance"
+          ? message
+          : { status: 403, code: "kiro_version_unsupported", message },
+    };
+  }
   const retry =
     !tokenRejected(response.status, response.body) &&
     (response.status === 403 ||
@@ -46,10 +100,7 @@ function fallback(ctx, response, kind) {
           response.body || "",
         )));
   if (retry && attempt + 1 < urls.length)
-    return {
-      next: { url: urls[attempt + 1], method: "GET" },
-      state: { attempt: attempt + 1 },
-    };
+    return follow(attempt + 1, kind === "balance" && state.effective);
 }
 function models(ctx, response) {
   if (response.status < 200 || response.status >= 300)
@@ -59,10 +110,11 @@ function models(ctx, response) {
     );
   const data = json(response.body),
     state = ctx.state || {};
-  if (!Array.isArray(data?.models)) return upstreamError(502, "");
+  if (!object(data) || (data.models != null && !Array.isArray(data.models)))
+    return upstreamError(502, "");
   const all = [
     ...(state.models || []),
-    ...data.models
+    ...(data.models || [])
       .filter((m) => typeof m.modelId === "string" && m.modelId)
       .map((m) => ({
         id: m.modelId,
@@ -133,7 +185,7 @@ export function convertResponse(ctx, response) {
     return {
       next: {
         body,
-        path: "/generateAssistantResponse",
+        url: inferenceURL(ctx),
         method: "POST",
         stream: true,
       },

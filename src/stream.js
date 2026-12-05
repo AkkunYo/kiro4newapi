@@ -203,7 +203,7 @@ export function convertStreamEvent(ctx, input) {
     s.open = -1;
   }
   function append(kind, text) {
-    if (!text || (kind === "thinking" && !s.thinking)) return;
+    if (!text) return;
     if (s.open < 0 || s.content[s.open].type !== kind) {
       close();
       s.open = s.content.length;
@@ -240,7 +240,7 @@ export function convertStreamEvent(ctx, input) {
       parseText("", true);
       const t = typeof data.text === "string" ? data.text : "";
       count(s, t);
-      append("thinking", t);
+      if (s.thinking || s.nativeStreamThinking) append("thinking", t);
       if (s.thinking && data.signature) {
         const block = [...s.content]
           .reverse()
